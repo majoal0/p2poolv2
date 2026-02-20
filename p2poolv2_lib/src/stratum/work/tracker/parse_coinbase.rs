@@ -99,8 +99,13 @@ mod tests {
     }
 
     fn create_valid_coinbase2(pool_sig: &[u8], outputs: &[TxOut]) -> String {
+        const TLV_MAGIC: [u8; 3] = [0x54, 0x41, 0x27];
+        const TLV_TYPE: u8 = 0x01;
+        let tlv_len = TLV_MAGIC.len() + 1 + pool_sig.len();
         let mut coinbase2_bytes = Vec::new();
-        coinbase2_bytes.push(pool_sig.len() as u8);
+        coinbase2_bytes.push(tlv_len as u8);
+        coinbase2_bytes.extend_from_slice(&TLV_MAGIC);
+        coinbase2_bytes.push(TLV_TYPE);
         coinbase2_bytes.extend_from_slice(pool_sig);
         coinbase2_bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]); // Sequence
         coinbase2_bytes.extend_from_slice(&bitcoin::consensus::serialize(&outputs.to_vec()));
