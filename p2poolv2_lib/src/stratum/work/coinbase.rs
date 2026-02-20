@@ -38,6 +38,12 @@ const SEQUENCE_LENGTH: usize = 4;
 /// Length of the lock time bytes in coinbase
 const LOCKTIME_LENGTH: usize = 4;
 
+// Signature magic bytes (TAG)
+const POOL_SIGNATURE_MAGIC: [u8; 3] = [0x54, 0x41, 0x27];
+
+// Signature type byte
+const POOL_SIGNATURE_TYPE: u8 = 0x01;
+
 // Parse Address from a string provided by the miner
 #[allow(dead_code)]
 pub fn parse_address(address: &str, network: Network) -> Result<Address, WorkError> {
@@ -129,7 +135,11 @@ pub(crate) fn build_coinbase_transaction(
     // Use timestamp for providing randomness to distribute search space along with enonce1 that will be used by the miners.
     let (secs, nsecs) = get_current_timestamp_bytes();
 
-    let mut signature_buf = PushBytesBuf::with_capacity(pool_signature.len());
+    // TLV format: magic (3 bytes) + type (1 byte) + signature value
+    let mut signature_buf =
+        PushBytesBuf::with_capacity(POOL_SIGNATURE_MAGIC.len() + 1 + pool_signature.len());
+    signature_buf.extend_from_slice(&POOL_SIGNATURE_MAGIC).unwrap();
+    signature_buf.extend_from_slice(&[POOL_SIGNATURE_TYPE]).unwrap();
     signature_buf.extend_from_slice(pool_signature).unwrap();
 
     let mut coinbase_builder = Builder::new().push_int(height);
@@ -196,13 +206,14 @@ pub fn split_coinbase(coinbase: &Transaction) -> Result<(String, String), WorkEr
 /// Based on `build_coinbase_transaction` and `split_coinbase`, `coinbase2`
 /// has the following structure:
 ///
-///  `script_sig_part_2` (pushed pool signature: `[len_byte] + [data]`)
+///  `script_sig_part_2` (pushed pool signature in TLV: `[len_byte] + [magic 3][type 1][value]`)
 ///  `sequence` (4 bytes)
 ///  `output_count` (CompactSize)
 ///  `outputs` (serialized `Vec<TxOut>`)
 ///  `lock_time` (4 bytes)
 ///
 /// This function parses this structure to return the `Vec<TxOut>`.
+/// `pool_signature_len` is the raw signature length (TLV overhead is added internally).
 pub fn extract_outputs_from_coinbase2(
     coinbase2_hex: &str,
     pool_signature_len: usize,
@@ -211,7 +222,7 @@ pub fn extract_outputs_from_coinbase2(
         message: "Error parsing coinbase hex".into(),
     })?;
 
-    let script_sig_part2_len = 1 + pool_signature_len;
+    let script_sig_part2_len = 1 + POOL_SIGNATURE_MAGIC.len() + 1 + pool_signature_len;
     let output_data_start_index = script_sig_part2_len + SEQUENCE_LENGTH;
 
     // Bounds check: need at least start_index + LOCKTIME_LENGTH bytes
@@ -332,6 +343,47 @@ mod tests {
     }
 
     #[test]
+    fn test_pool_signature_tlv_format() {
+        let addr = parse_address(
+            "1HpRF3JgafxaqjhMEjLNbevpRVvAp15t3A",
+            bitcoin::Network::Bitcoin,
+        )
+        .unwrap();
+        let value = Amount::from_str("50 BTC").unwrap();
+        let height = 100;
+        let pool_sig = b"P2Poolv2";
+        let coinbase = build_coinbase_transaction(
+            Version(2),
+            &[OutputPair {
+                address: addr.clone(),
+                amount: value,
+            }],
+            height,
+            PushBytesBuf::from(&[0u8]),
+            None,
+            pool_sig,
+            None,
+        )
+        .unwrap();
+
+        let script_bytes = coinbase.input[0].script_sig.as_bytes();
+        let sep_pos = script_bytes
+            .windows(EXTRANONCE_SEPARATOR.len())
+            .position(|w| w == EXTRANONCE_SEPARATOR)
+            .unwrap();
+        let after_sep = sep_pos + EXTRANONCE_SEPARATOR.len();
+        let push_len = script_bytes[after_sep] as usize;
+        assert_eq!(push_len, 3 + 1 + pool_sig.len(), "TLV blob length = magic(3) + type(1) + value");
+        assert_eq!(script_bytes[after_sep + 1..after_sep + 4], [0x54, 0x41, 0x27], "TLV magic");
+        assert_eq!(script_bytes[after_sep + 4], 0x01, "TLV type");
+        assert_eq!(
+            &script_bytes[after_sep + 5..after_sep + 5 + pool_sig.len()],
+            pool_sig,
+            "TLV value = pool signature"
+        );
+    }
+
+    #[test]
     fn test_split_coinbase_without_default_commitment() {
         let addr = parse_address(
             "1HpRF3JgafxaqjhMEjLNbevpRVvAp15t3A",
@@ -446,7 +498,8 @@ mod tests {
         );
 
         // Check the coinbase input script to make sure we got the expected string
-        assert_eq!(coinbase.input[0].script_sig.len(), 37);
+        // TLV pool signature: magic (3) + type (1) + value (8) = 12 bytes
+        assert_eq!(coinbase.input[0].script_sig.len(), 41);
         let script_bytes = coinbase.input[0].script_sig.as_bytes();
         assert_eq!(script_bytes[0], 2);
         assert_eq!(script_bytes[1..3].as_hex().to_string(), "fa01"); // Height 506 in little-endian
@@ -455,10 +508,12 @@ mod tests {
         assert_eq!(script_bytes[10..11].as_hex().to_string(), "04"); // Nanosecond timestamp length, don't check value as it changes with time
         assert_eq!(script_bytes[15..16].as_hex().to_string(), "0c"); // extranonce length, don't check value as it changes with time
         assert_eq!(script_bytes[16..28], EXTRANONCE_SEPARATOR); // Extranonce separator
-        assert_eq!(script_bytes[28], 8u8); // Pool signature length
+        assert_eq!(script_bytes[28], 12u8); // Pool signature TLV length (magic + type + value)
+        assert_eq!(script_bytes[29..32], [0x54, 0x41, 0x27]); // TLV magic
+        assert_eq!(script_bytes[32], 0x01); // TLV type
         assert_eq!(
-            &script_bytes[29..37],
-            b"P2Poolv2", // Check the pool signature
+            &script_bytes[33..41],
+            b"P2Poolv2", // Pool signature value
         );
     }
 
@@ -552,7 +607,8 @@ mod tests {
         );
 
         // Check the coinbase input script to make sure we got the expected string
-        assert_eq!(coinbase.input[0].script_sig.len(), 70);
+        // TLV pool signature: magic (3) + type (1) + value (8) = 12 bytes
+        assert_eq!(coinbase.input[0].script_sig.len(), 74);
         let script_bytes = coinbase.input[0].script_sig.as_bytes();
         assert_eq!(script_bytes[0], 2);
         assert_eq!(script_bytes[1..3].as_hex().to_string(), "fa01"); // Height 506 in little-endian
@@ -568,10 +624,12 @@ mod tests {
         assert_eq!(script_bytes[43..44].as_hex().to_string(), "04"); // Nanosecond timestamp length, don't check value as it changes with time
         assert_eq!(script_bytes[48..49].as_hex().to_string(), "0c"); // extranonce length, don't check value as it changes with time
         assert_eq!(script_bytes[49..61], EXTRANONCE_SEPARATOR); // Extranonce separator
-        assert_eq!(script_bytes[61], 8u8); // Pool signature length
+        assert_eq!(script_bytes[61], 12u8); // Pool signature TLV length
+        assert_eq!(script_bytes[62..65], [0x54, 0x41, 0x27]); // TLV magic
+        assert_eq!(script_bytes[65], 0x01); // TLV type
         assert_eq!(
-            &script_bytes[62..70],
-            b"P2Poolv2", // Check the pool signature
+            &script_bytes[66..74],
+            b"P2Poolv2", // Pool signature value
         );
     }
 
@@ -649,14 +707,14 @@ mod tests {
         assert!(result.unwrap_err().message.contains("too short"));
 
         // Test input that's too short for the expected structure
-        // With pool_signature_len=8, min_len = 1 + 8 + 4 + 4 = 17 bytes = 34 hex chars
-        let short_hex = "00112233445566778899aabbccddeeff"; // 16 bytes = 32 hex chars
+        // With pool_signature_len=8 and TLV overhead 4, script_sig_part2 = 1+4+8 = 13, min_len = 13+4+4 = 21 bytes = 42 hex chars
+        let short_hex = "00112233445566778899aabbccddeeff001122"; // 20 bytes = 40 hex chars
         let result = extract_outputs_from_coinbase2(short_hex, 8);
         assert!(result.is_err());
         assert!(result.unwrap_err().message.contains("too short"));
 
         // Test exactly at minimum length (should fail on deserialize, not bounds)
-        let min_hex = "00112233445566778899aabbccddeeff00"; // 17 bytes = 34 hex chars
+        let min_hex = "00112233445566778899aabbccddeeff001122334455"; // 21 bytes = 42 hex chars
         let result = extract_outputs_from_coinbase2(min_hex, 8);
         assert!(result.is_err());
         // This should fail on deserialize, not bounds check
