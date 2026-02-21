@@ -39,7 +39,7 @@ const SEQUENCE_LENGTH: usize = 4;
 const LOCKTIME_LENGTH: usize = 4;
 
 // Signature magic bytes (TAG)
-const POOL_SIGNATURE_MAGIC: [u8; 3] = [0x54, 0x41, 0x27];
+const POOL_SIGNATURE_MAGIC: [u8; 3] = [0x54, 0x41, 0x47];
 
 // Signature type byte
 const POOL_SIGNATURE_TYPE: u8 = 0x01;
@@ -374,7 +374,7 @@ mod tests {
         let after_sep = sep_pos + EXTRANONCE_SEPARATOR.len();
         let push_len = script_bytes[after_sep] as usize;
         assert_eq!(push_len, 3 + 1 + pool_sig.len(), "TLV blob length = magic(3) + type(1) + value");
-        assert_eq!(script_bytes[after_sep + 1..after_sep + 4], [0x54, 0x41, 0x27], "TLV magic");
+        assert_eq!(script_bytes[after_sep + 1..after_sep + 4], [0x54, 0x41, 0x47], "TLV magic");
         assert_eq!(script_bytes[after_sep + 4], 0x01, "TLV type");
         assert_eq!(
             &script_bytes[after_sep + 5..after_sep + 5 + pool_sig.len()],
@@ -509,7 +509,7 @@ mod tests {
         assert_eq!(script_bytes[15..16].as_hex().to_string(), "0c"); // extranonce length, don't check value as it changes with time
         assert_eq!(script_bytes[16..28], EXTRANONCE_SEPARATOR); // Extranonce separator
         assert_eq!(script_bytes[28], 12u8); // Pool signature TLV length (magic + type + value)
-        assert_eq!(script_bytes[29..32], [0x54, 0x41, 0x27]); // TLV magic
+        assert_eq!(script_bytes[29..32], [0x54, 0x41, 0x47]); // TLV magic
         assert_eq!(script_bytes[32], 0x01); // TLV type
         assert_eq!(
             &script_bytes[33..41],
@@ -625,7 +625,7 @@ mod tests {
         assert_eq!(script_bytes[48..49].as_hex().to_string(), "0c"); // extranonce length, don't check value as it changes with time
         assert_eq!(script_bytes[49..61], EXTRANONCE_SEPARATOR); // Extranonce separator
         assert_eq!(script_bytes[61], 12u8); // Pool signature TLV length
-        assert_eq!(script_bytes[62..65], [0x54, 0x41, 0x27]); // TLV magic
+        assert_eq!(script_bytes[62..65], [0x54, 0x41, 0x47]); // TLV magic
         assert_eq!(script_bytes[65], 0x01); // TLV type
         assert_eq!(
             &script_bytes[66..74],

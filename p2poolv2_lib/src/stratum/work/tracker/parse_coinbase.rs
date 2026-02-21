@@ -99,7 +99,7 @@ mod tests {
     }
 
     fn create_valid_coinbase2(pool_sig: &[u8], outputs: &[TxOut]) -> String {
-        const TLV_MAGIC: [u8; 3] = [0x54, 0x41, 0x27];
+        const TLV_MAGIC: [u8; 3] = [0x54, 0x41, 0x47];
         const TLV_TYPE: u8 = 0x01;
         let tlv_len = TLV_MAGIC.len() + 1 + pool_sig.len();
         let mut coinbase2_bytes = Vec::new();
