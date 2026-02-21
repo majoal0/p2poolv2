@@ -262,6 +262,14 @@ mod tests {
 
         let pool_signature = b"P2Poolv2";
 
+        // Signature magic bytes (TAG)
+        const POOL_SIGNATURE_MAGIC: [u8; 3] = [0x54, 0x41, 0x47];
+
+        // Signature type byte
+        const POOL_SIGNATURE_TYPE: [u8; 1] = [0x01];
+
+        let tlv_len = POOL_SIGNATURE_MAGIC.len() + 1 + pool_signature.len();
+
         // Build outputs
         let outputs = vec![
             TxOut {
@@ -276,7 +284,9 @@ mod tests {
 
         // Manually Construct `coinbase2` Hex
         let mut coinbase2_bytes = Vec::new();
-        coinbase2_bytes.push(pool_signature.len() as u8);
+        coinbase2_bytes.push(tlv_len as u8);
+        coinbase2_bytes.extend_from_slice(&POOL_SIGNATURE_MAGIC);
+        coinbase2_bytes.extend_from_slice(&POOL_SIGNATURE_TYPE);
         coinbase2_bytes.extend_from_slice(pool_signature);
         coinbase2_bytes.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]); // Sequence
         coinbase2_bytes.extend_from_slice(&bitcoin::consensus::serialize(&outputs)); // Outputs
